@@ -1,0 +1,15 @@
+esphome:
+  name: granwin-esp32-c3-idf
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+uart:
+  tx_pin: GPIO21
+  rx_pin: GPIO20
+  baud_rate: 9600
+
+packages:
+  common: !include common.yaml

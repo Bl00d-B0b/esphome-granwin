@@ -1,0 +1,13 @@
+esphome:
+  name: granwin-rtl87xx-ard
+
+rtl87xx:
+  board: generic-rtl8710bn-2mb-788k
+
+uart:
+  tx_pin: PA23
+  rx_pin: PA18
+  baud_rate: 9600
+
+packages:
+  common: !include common.yaml
