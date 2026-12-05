@@ -28,11 +28,11 @@ The config log lists the datapoints the MCU has reported so far:
 
 ```text
 [C][granwin:064]: Granwin:
-[C][granwin:086]:   Datapoint 1: type 0x01 (value: 1)
-[C][granwin:086]:   Datapoint 2: type 0x12 (value: 12)
-[C][granwin:086]:   Datapoint 4: type 0x12 (value: 8)
-[C][granwin:086]:   Datapoint 5: type 0x51 (value: 0)
-[C][granwin:086]:   Datapoint 6: type 0x41 (value: 0)
+[C][granwin:086]:   Datapoint 1: bool, size 1 (0x01) (value: 1)
+[C][granwin:086]:   Datapoint 2: int, size 2 (0x12) (value: 12)
+[C][granwin:086]:   Datapoint 4: int, size 2 (0x12) (value: 8)
+[C][granwin:086]:   Datapoint 5: enum, size 1 (0x51) (value: 0)
+[C][granwin:086]:   Datapoint 6: bitmask, size 1 (0x41) (value: 0)
 [C][granwin:067]:   Product: 0x0810
 ```
 
