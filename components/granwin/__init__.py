@@ -18,6 +18,8 @@ DOMAIN = "granwin"
 MULTI_CONF = True
 
 CONF_GRANWIN_ID = "granwin_id"
+# sign-extend an integer from its size (the stock module never does)
+CONF_SIGNED = "signed"
 CONF_MCU_WATCHDOG = "mcu_watchdog"
 CONF_ON_DATAPOINT_UPDATE = "on_datapoint_update"
 CONF_ON_RESET = "on_reset"

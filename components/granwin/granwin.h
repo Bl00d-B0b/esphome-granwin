@@ -26,6 +26,14 @@ struct GranwinDatapoint {
   bool is_string() const { return this->type == 0xBF; }
   bool is_raw() const { return this->type == 0xAF; }
   std::string value_string() const { return std::string(this->raw.begin(), this->raw.end()); }
+  /// The value sign-extended from its size in bytes; the stock module never sign-extends.
+  int32_t value_signed() const {
+    uint8_t bits = (this->type & 0x0F) * 8;
+    if (bits == 0 || bits >= 32)
+      return static_cast<int32_t>(this->value);
+    uint32_t sign = 1u << (bits - 1);
+    return static_cast<int32_t>((this->value ^ sign) - sign);
+  }
 };
 
 struct GranwinDatapointListener {
