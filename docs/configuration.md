@@ -1,7 +1,6 @@
 # Configuration (branch `dev`)
 
-For ESPHome dev. This is the version offered to ESPHome core; the `main` branch has its own copy of this page for
-the current release.
+For ESPHome dev. The `main` branch has its own copy of this page for the current release.
 
 ```yaml
 external_components:

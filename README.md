@@ -21,7 +21,7 @@ external_components:
 | Branch | For |
 | --- | --- |
 | `main` | the current ESPHome release (tested on 2026.11) |
-| `dev` | ESPHome dev; this code is offered to ESPHome core |
+| `dev` | ESPHome dev |
 
 Pin a tag (`@v1.0.0`) for a version that does not change under you.
 
@@ -62,8 +62,7 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 - BLE remote pairing (`0x21`, `0x23`).
 - MCU firmware update (`0xE0`). The stock firmware only announces an update; no transfer is implemented there
   either.
-- `mcu_watchdog` actions `warn` and `reset` (they are on `main`); `reset` comes back once ESPHome core has a
-  shared UART TX break helper.
+- `mcu_watchdog` actions `warn` and `reset` (they are on `main`).
 
 ### Left out on purpose
 
