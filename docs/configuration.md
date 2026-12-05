@@ -78,13 +78,17 @@ sent at boot.
 | Platform | Keys |
 | --- | --- |
 | `switch` | **switch_datapoint** |
-| `number` | **number_datapoint**, **min_value**, **max_value** (integers), *step* (default 1) |
+| `number` | **number_datapoint**, **min_value**, **max_value** (integers), *step* (default 1), *signed* |
 | `select` | **enum_datapoint** or **int_datapoint**, **options** (map value -> name) |
-| `sensor` | **sensor_datapoint** |
+| `sensor` | **sensor_datapoint**, *signed* |
 | `binary_sensor` | **sensor_datapoint**, *bitmask* (on while any of these bits is set; default: value not 0) |
 | `text_sensor` | **sensor_datapoint**; strings as text, raw as hex, integers as decimal |
 
 Plus the usual options of each entity type (`name`, `icon`, `entity_category`, filters, ...).
+
+**signed** (*Optional*, boolean, default `false`): read the value as a signed number of its size, for example
+`FF FE` as -2 instead of 65534, and send negative numbers as two's complement. A `number` needs it for a negative
+`min_value`. The MCU's type code does not say whether a value is signed; the stock module always reads unsigned.
 
 ### Product id sensor
 

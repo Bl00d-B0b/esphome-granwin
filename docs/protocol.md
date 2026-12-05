@@ -43,7 +43,7 @@ Example, set datapoint 4 (speed) to 8: `AA 55 80 05 01 04 12 00 08 A3 FE`.
 | `0x81` | MCU -> module | Datapoint report. Module acks `01`, then `02` | yes |
 | `0x82` | both | Module: query (`COUNT, ids...`). MCU: answer, same layout as `0x81` | yes |
 | `0x21`, `0x23` | module -> MCU | BLE remote pairing | no |
-| `0xE0` | module -> MCU | MCU firmware update announcement | no |
+| `0xE0` | module -> MCU | MCU firmware update announcement (below) | no |
 
 ### 0x05 network status
 
@@ -54,6 +54,9 @@ The stock module forwards reports to the cloud only in state 4.
 granwin sends: 1 no network, 2 network up but no API/MQTT client, 3 captive portal active, 4 API or MQTT client
 connected.
 
+The EC25 MCU ignores the state on the wire: states 0 to 4 sent by hand did not change its reports (once a minute,
+same content) and it never asked for the status.
+
 ### 0x09 date
 
 `AA 55 09 08 YEAR_HI YEAR_LO MONTH DAY WEEKDAY HOUR MINUTE SECOND SUM FE`, weekday 0 = Sunday. The stock module
@@ -63,7 +66,8 @@ sends China time (CST-8); granwin sends the local time of the configured `time` 
 
 From boot the stock module sends `AA 55 10 00 0F FE` every ~200 ms until the MCU answers with its 2-byte product id
 (`55 AA 10 02 ID_HI ID_LO SUM FE`), then stops. The cloud product is chosen from this id. granwin does the same, for
-up to one minute, and prints the id in the config log. The EC25 answers `0x0810`.
+up to one minute, and prints the id in the config log. The EC25 answers `55 AA 10 02 08 10 29 FE`, product id
+`0x0810`.
 
 ### 0x81 report and ack
 
@@ -82,17 +86,58 @@ changes nothing).
 ID TYPE VALUE
 ```
 
+### Integer types
+
+| TYPE | Label |
+| --- | --- |
+| `0x01` | bool |
+| `0x00`..`0x18` | integer |
+| `0x21`..`0x28` | integer (second range, no known difference) |
+| `0x41`..`0x48` | bit field |
+| `0x51` | enum |
+
+These are labels only. The stock module runs the same code for all of them, and the cloud and the app ignore
+TYPE: a live test reporting the EC25's power with types 18, 34 and 99 (none) showed the value exactly as sent each
+time, with no check against the product model, no scaling and no sign handling.
+
+The only real rules:
+
+- The low nibble is the value size, 1 to 4 bytes (5 to 8 break in the stock module: its shift wraps at 32 bits;
+  granwin rejects them). The value is big-endian.
+- The stock module reads it as an unsigned 32-bit number and sends it to the cloud as
+  `{"type": TYPE, "value": %d}`, so only a 4-byte value can show as negative there. Towards the MCU the cloud's
+  number is written big-endian in the same size (a negative one as two's complement).
+- What a value means, sign included, is up to the MCU firmware. The type byte carries no sign, so granwin reads
+  unsigned like the stock module; for an MCU with signed values the `sensor` and `number` platforms take
+  `signed: true`, which sign-extends from the size.
+
+### String and raw types
+
 | TYPE | Value |
 | --- | --- |
-| `0x01`..`0x18` | boolean (`0x01`) or unsigned integer; low nibble = size in bytes (1-4), big-endian |
-| `0x21`..`0x28` | unsigned integer |
-| `0x41`..`0x48` | bit field (faults) |
-| `0x51` | enum (1 byte) |
 | `0xBF` | string: `LEN_HI LEN_LO` + bytes |
 | `0xAF` | raw bytes: `LEN_HI LEN_LO` + bytes |
 
-The stock module passes TYPE through to the cloud unchanged. The `0x82` query is `COUNT` followed by the ids; the
-MCU answers only for ids it was asked about.
+Towards the MCU the stock module writes both length bytes; from the MCU it reads only `LEN_LO`, so a value holds at
+most 255 bytes. Raw values go to and from the cloud as a hex string (length = hex length / 2). granwin reads the
+length the same way.
+
+The `0x82` query is `COUNT` followed by the ids; the MCU answers only for ids it was asked about.
+
+## 0xE0 MCU update
+
+```
+AA 55 E0 LEN 01 VLEN VERSION SLEN SIZE SUM FE
+```
+
+`VERSION` is ASCII (`VLEN` bytes), `SIZE` the image size big-endian in `SLEN` (1 to 4) bytes. The stock module sends
+this once after it has downloaded an MCU image from the cloud into its `storage` flash partition. It has no command
+that transfers the image and nothing reads it back, so MCU updates were never finished on the module side.
+
+The frame and checksum design is close to the Tuya MCU protocol (header, sum checksum, product id poll at boot,
+update start `0x0A` with the size, then `0x0B` blocks), so an MCU that supports `0xE0` probably expects a similar
+block exchange. That is an inference, not confirmed. granwin does not send `0xE0`: an MCU bootloader might erase its
+application on it.
 
 ## MCU watchdog
 
