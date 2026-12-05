@@ -39,7 +39,7 @@ Example, set datapoint 4 (speed) to 8: `AA 55 80 05 01 04 12 00 08 A3 FE`.
 | `0x08` | MCU -> module | Forget network settings. Reply `AA 55 08 01 01 09 FE` | reply + `on_reset` |
 | `0x09` | MCU -> module | Date request; reply local time (below) | yes, needs `time_id` |
 | `0x10` | both | Product id. Module asks with no data; MCU answers 2 bytes | yes |
-| `0x80` | module -> MCU | Set datapoints. MCU acks `55 AA 80 00 7F FE` | yes |
+| `0x80` | module -> MCU | Set datapoints. MCU answers `55 AA 80 00 7F FE` (accepted) or `55 AA 80 01 01 81 FE` (rejected) | yes |
 | `0x81` | MCU -> module | Datapoint report. Module acks `01`, then `02` | yes |
 | `0x82` | both | Module: query (`COUNT, ids...`). MCU: answer, same layout as `0x81` | yes |
 | `0x21`, `0x23` | module -> MCU | BLE remote pairing | no |
@@ -96,9 +96,20 @@ ID TYPE VALUE
 | `0x41`..`0x48` | bit field |
 | `0x51` | enum |
 
-These are labels only. The stock module runs the same code for all of them, and the cloud and the app ignore
-TYPE: a live test reporting the EC25's power with types 18, 34 and 99 (none) showed the value exactly as sent each
-time, with no check against the product model, no scaling and no sign handling.
+For the stock module and the cloud these are labels only. The module runs the same code for all of them, and the
+cloud and the app ignore TYPE: a live test reporting the EC25's power with types 18, 34 and 99 (none) showed the
+value exactly as sent each time, with no check against the product model, no scaling and no sign handling.
+
+The MCU does check it. The EC25 MCU accepts a set (`0x80`) only with the type it reports for that datapoint:
+
+| Set speed (datapoint 4) to its current value 8 | MCU answer |
+| --- | --- |
+| `0x12`, 2 bytes (as reported) | `55 AA 80 00 7F FE`, then a `0x81` report |
+| `0x22`, 2 bytes | `55 AA 80 01 01 81 FE`, no report |
+| `0x11`, 1 byte | `55 AA 80 01 01 81 FE`, no report |
+
+So a set must use exactly the reported type; granwin does this and refuses to set a datapoint before its first
+report.
 
 The only real rules:
 
