@@ -19,7 +19,7 @@ external_components:
 | Branch | For |
 | --- | --- |
 | `main` | the current ESPHome release (tested on 2026.11) |
-| `dev` | ESPHome dev; this code is offered to ESPHome core |
+| `dev` | ESPHome dev |
 
 Pin a tag (`@v1.0.0`) for a version that does not change under you.
 
