@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # weekly, to catch ESPHome changes that break the component
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # main follows the ESPHome release, dev follows ESPHome dev
+      - name: Install ESPHome
+        run: |
+          branch="${GITHUB_BASE_REF:-$GITHUB_REF_NAME}"
+          if [ "$branch" = "dev" ]; then
+            pip install "esphome @ git+https://github.com/esphome/esphome.git@dev"
+          else
+            pip install esphome
+          fi
+          esphome version
+      - name: Use the checked-out component
+        run: |
+          cat > examples/secrets.yaml <<'EOF'
+          api_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+          ota_password: ci
+          wifi_ssid: ci
+          wifi_password: ci-password
+          EOF
+          sed -i 's|source: github://Bl00d-B0b/esphome-granwin@.*|source:\n      type: local\n      path: ../components|' examples/*.yaml
+      - name: Validate
+        run: for f in $(ls examples/*.yaml | grep -v secrets.yaml); do esphome config "$f" > /dev/null; done
+      - name: Compile
+        run: for f in $(ls examples/*.yaml | grep -v secrets.yaml); do esphome compile "$f"; done
