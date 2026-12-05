@@ -1,0 +1,15 @@
+esphome:
+  name: granwin-esp32-ard
+
+esp32:
+  board: nodemcu-32s
+  framework:
+    type: arduino
+
+uart:
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: 9600
+
+packages:
+  common: !include common.yaml

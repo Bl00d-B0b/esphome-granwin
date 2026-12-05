@@ -46,6 +46,8 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 - Datapoint reports (`0x81`) with the same two acks as the stock firmware; set (`0x80`) and query (`0x82`).
 - Integer, boolean, enum, bit field, string and raw datapoints.
 - Platforms: switch, number, select, sensor, binary_sensor, text_sensor.
+- Chips: uses only `uart`, no chip-specific code. CI compiles `tests/` for ESP32 (Arduino and ESP-IDF), ESP32-C3,
+  ESP8266, RP2040, BK72xx, LN882x and RTL87xx. Only the ESP32-C3 runs on real hardware so far.
 - Product id request at boot (`0x10`), shown in the config log and readable from lambdas.
 - Network status to the MCU (`0x05`), on every change and on request.
 - Local time for the MCU's date request (`0x09`).

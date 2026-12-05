@@ -10,7 +10,21 @@ on:
 
 jobs:
   compile:
+    name: ${{ matrix.config }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - examples/aqua-excel-ec25.yaml
+          - tests/esp32-ard.yaml
+          - tests/esp32-idf.yaml
+          - tests/esp32-c3-idf.yaml
+          - tests/esp8266-ard.yaml
+          - tests/rp2040-ard.yaml
+          - tests/bk72xx-ard.yaml
+          - tests/ln882x-ard.yaml
+          - tests/rtl87xx-ard.yaml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,6 +50,6 @@ jobs:
           EOF
           sed -i 's|source: github://Bl00d-B0b/esphome-granwin@.*|source:\n      type: local\n      path: ../components|' examples/*.yaml
       - name: Validate
-        run: for f in $(ls examples/*.yaml | grep -v secrets.yaml); do esphome config "$f" > /dev/null; done
+        run: esphome config ${{ matrix.config }} > /dev/null
       - name: Compile
-        run: for f in $(ls examples/*.yaml | grep -v secrets.yaml); do esphome compile "$f"; done
+        run: esphome compile ${{ matrix.config }}

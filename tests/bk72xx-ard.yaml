@@ -1,0 +1,13 @@
+esphome:
+  name: granwin-bk72xx-ard
+
+bk72xx:
+  board: generic-bk7231n-qfn32-tuya
+
+uart:
+  tx_pin: TX1
+  rx_pin: RX1
+  baud_rate: 9600
+
+packages:
+  common: !include common.yaml

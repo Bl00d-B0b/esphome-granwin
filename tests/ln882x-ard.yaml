@@ -1,0 +1,13 @@
+esphome:
+  name: granwin-ln882x-ard
+
+ln882x:
+  board: generic-ln882h
+
+uart:
+  tx_pin: PA2
+  rx_pin: PA3
+  baud_rate: 9600
+
+packages:
+  common: !include common.yaml
