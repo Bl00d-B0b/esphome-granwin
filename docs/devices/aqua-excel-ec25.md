@@ -6,7 +6,7 @@ Full configuration: [examples/aqua-excel-ec25.yaml](../../examples/aqua-excel-ec
 
 - Wi-Fi module: Espressif **ESP32-C3-WROOM-02** (4 MB flash), Granwin firmware on ESP-IDF 4.4.5.
 - Secure boot and flash encryption are off: the module can be read and reflashed over its UART.
-- MCU product id (command `0x10`): **0x0810**, sent as `55 AA 10 02 08 10 29 FE`. The stock module keeps it in
+- MCU product id (command `0x10`): **0x0810**, sent high byte first: `55 AA 10 02 08 10 29 FE` (seen on the wire). The stock module keeps it in
   NVS (`blecfg` / `gwinpid` = 2064) and picks the cloud product from a factory table of 28 product ids.
 - MCU link: UART1, module TX GPIO4 (pin 3), RX GPIO5 (pin 4), 9600 8N1.
 - The controller is the Aqua Excel DC pump controller, also used for the brand's DC return pumps.
@@ -46,12 +46,18 @@ credentials, so keep it private. After the first ESPHome flash, updates go over 
 | 5 | `0x51` enum | mode: 0 circulation, 1 feeding | 2 (wave, shared app with wave pumps) is refused by the EC25 |
 | 6 | `0x41` | fault = LCD P-code | see below |
 | 7 | `0x12` | feeding time, min | MCU clamps to 5-50; accepts 1-minute steps over UART |
-| 8 | `0x12` | pump rpm | from the pump driver; the stock app's rpm line does not show it (below) |
+| 8 | `0x12` | measured pump rpm | changes with the load and moves with the power (datapoint 2), see below |
 | 9 | `0x12` | countdown | feeding minutes left in mode 1, delay-start seconds after power-on |
 
-The rpm line in the stock app (WeChat mini program) does not follow datapoint 8: with 2800 reported it kept showing
-2600 after reopening, so it seems to be derived from the speed (datapoint 4). Don't use the app as a reference for
-datapoint 8.
+The MCU uses four types only: `0x01` (datapoint 1), `0x12` (2, 3, 4, 7, 8, 9), `0x51` (5) and `0x41` (6); no string,
+raw or `0x2x` datapoints. It rejects a set with any other type than the one it reports (see
+[Protocol](../protocol.md#integer-types)).
+
+Datapoint 8 is the measured rpm, not a target. At a fixed speed 8 it changed about 1,800 times in 30 hours
+(2,416 to 3,233 rpm) and follows the power: about 3,100-3,200 rpm at 12 W against 2,540-2,620 rpm at 10 W, in
+blocks of several hours (water level or air draw). The rpm line in the stock app (WeChat mini program) does not
+follow it: with 2800 reported it kept showing 2600, so it seems to be derived from the speed (datapoint 4). Don't
+use the app as a reference for datapoint 8.
 
 An on/off command does not use the delay start (about 2.7 s soft start). An idle MCU reports once a minute; a
 change is reported 3 times, 3 s apart.
