@@ -61,7 +61,7 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 - Factory test (`0x07`, scan for the `GRANWIN_FACTORY_TEST` network).
 - BLE remote pairing (`0x21`, `0x23`).
 - MCU firmware update (`0xE0`). The stock firmware only announces an update; no transfer is implemented there
-  either.
+  either. See [Protocol](docs/protocol.md#0xe0-mcu-update).
 - `mcu_watchdog` actions `warn` and `reset` (they are on `main`).
 
 ### Left out on purpose
@@ -73,12 +73,16 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 ### Open questions
 
 - What makes the MCU send `0x04` or `0x08` (a key combination?).
-- How the MCU reacts to network states 2 and 3 (LCD icon?).
 
 ## Background
 
 The protocol was worked out from the stock module firmware and checked on the wire with an EC25. There is no
 public documentation from Granwin.
+
+Granwin also offers an AT-command variant of the same cloud link for Ai-Thinker modules
+(`AT+GWDEVICENAME`, `AT+GWCONNECTCONFIG`, `AT+GWAWSPUB`; see the
+[Ai-Thinker guide](https://aithinker-combo-guide.readthedocs.io/en/latest/docs/command-set/Granwin_AT_Commands.html)).
+It has no MCU update commands. This component covers the binary `AA 55` variant only.
 
 ## License
 

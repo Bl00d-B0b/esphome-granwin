@@ -41,12 +41,13 @@ The MCU only answers a query for datapoints it was asked about, so a datapoint s
 
 ## Datapoint types
 
-The low nibble of an integer type is the size of the value in bytes. Values are unsigned.
+The low nibble of an integer type is the size of the value in bytes. Values are read unsigned, as the stock module
+does; see `signed` on the sensor and number platforms.
 
 | Type | Meaning |
 | --- | --- |
 | `0x01` to `0x18` | Boolean (`0x01`) or integer of 1 to 4 bytes |
-| `0x21` to `0x28` | Integer of 1 to 4 bytes |
+| `0x21` to `0x28` | Integer of 1 to 4 bytes (no known difference to `0x1x`) |
 | `0x41` to `0x48` | Fault bit field |
 | `0x51` | Enum |
 | `0xAF` | Raw bytes |
@@ -219,6 +220,8 @@ text_sensor:
 - **step** (**Required**, float): The granularity with which the number can be set.
 - **multiply** (*Optional*, float): Multiply each value by this number before it is sent to the MCU, and divide
   each reported value by it. Defaults to `1`.
+- **signed** (*Optional*, boolean): Read the value as a signed number of its size and send negative values as two's
+  complement. Needed for a negative `min_value`. Defaults to `false`.
 - All other options from [Number](https://esphome.io/components/number/#config-number).
 
 ### Select
@@ -236,6 +239,8 @@ text_sensor:
 ### Sensor
 
 - **sensor_datapoint** (**Required**, int): The datapoint id number of the sensor.
+- **signed** (*Optional*, boolean): Read the value as a signed number of its size, for example `FF FE` as -2.
+  Defaults to `false`.
 - All other options from [Sensor](https://esphome.io/components/sensor/#config-sensor).
 
 ### Binary Sensor
