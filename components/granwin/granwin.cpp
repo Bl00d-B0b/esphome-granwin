@@ -302,7 +302,12 @@ void Granwin::handle_frame_(const uint8_t *frame, size_t len) {
       this->handle_datapoints_(data, data_len);
       break;
     case CMD_PROPERTY_SET:
-      ESP_LOGV(TAG, "Set acknowledged");
+      // No data = accepted; the EC25 answers 01 for a set whose type differs from the reported one
+      if (data_len > 0 && data[0] != 0) {
+        ESP_LOGW(TAG, "MCU rejected the set (code %u)", data[0]);
+      } else {
+        ESP_LOGV(TAG, "Set acknowledged");
+      }
       break;
     case CMD_NETWORK_STATUS:
       this->send_network_status_();
