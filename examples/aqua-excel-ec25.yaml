@@ -13,7 +13,7 @@ esp32:
     type: esp-idf
 
 external_components:
-  - source: github://Bl00d-B0b/esphome-granwin@main
+  - source: github://Bl00d-B0b/esphome-granwin@dev
     components: [granwin]
 
 logger:

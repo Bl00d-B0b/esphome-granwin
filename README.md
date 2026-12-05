@@ -1,5 +1,7 @@
 # ESPHome Granwin MCU component
 
+This is the `dev` branch, for ESPHome dev. For the current ESPHome release use `main`.
+
 `granwin` is an [ESPHome](https://esphome.io) external component for devices with a Granwin ("GWIN SDK") Wi-Fi
 module. In these devices the module is only a cloud bridge; a separate MCU runs the hardware and exchanges numbered
 datapoints with the module over a UART. The component replaces the cloud firmware with ESPHome and talks to the MCU
@@ -12,7 +14,7 @@ It works like the Tuya MCU component: entities bind to datapoint numbers. The pr
 
 ```yaml
 external_components:
-  - source: github://Bl00d-B0b/esphome-granwin@main
+  - source: github://Bl00d-B0b/esphome-granwin@dev
     components: [granwin]
 ```
 
@@ -51,7 +53,8 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 - Local time for the MCU's date request (`0x09`).
 - MCU restore (`0x04`: reply and restart) and network reset (`0x08`: reply and `on_reset`).
 - `on_datapoint_update` automation.
-- `mcu_watchdog`: reboot or warn when the MCU stays silent (new; the stock firmware has none).
+- `mcu_watchdog`: reboot when the MCU stays silent (new; the stock firmware has none).
+- `ignore_mcu_update_on_datapoints`, `number` `multiply`, `select` `optimistic`, typed `on_datapoint_update`.
 
 ### Not implemented
 
@@ -59,7 +62,8 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 - BLE remote pairing (`0x21`, `0x23`).
 - MCU firmware update (`0xE0`). The stock firmware only announces an update; no transfer is implemented there
   either.
-- `mcu_watchdog: action: reset` on `main`: needs UART TX break support from ESPHome dev.
+- `mcu_watchdog` actions `warn` and `reset` (they are on `main`); `reset` comes back once ESPHome core has a
+  shared UART TX break helper.
 
 ### Left out on purpose
 

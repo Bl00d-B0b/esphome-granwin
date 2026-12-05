@@ -1,38 +1,30 @@
 #pragma once
 
-#include <vector>
-
 #include "esphome/components/granwin/granwin.h"
 #include "esphome/components/select/select.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::granwin {
 
-/// Maps each option to a datapoint value. The state follows the MCU's report, not the command.
 class GranwinSelect final : public select::Select {
  public:
+  // Called from generated code before setup, after the datapoint setters
+  void register_listeners();
+  // Called from the hub's dump_config()
+  void dump_child_config();
+
   void set_granwin_parent(Granwin *parent) { this->parent_ = parent; }
-  void set_datapoint_id(uint8_t datapoint_id) { this->datapoint_id_ = datapoint_id; }
-  void set_select_mappings(std::vector<uint32_t> mappings) { this->mappings_ = std::move(mappings); }
-  void register_listeners() {
-    this->parent_->register_listener(this->datapoint_id_, [this](const GranwinDatapoint &datapoint) {
-      for (size_t i = 0; i < this->mappings_.size(); i++) {
-        if (this->mappings_[i] == datapoint.value) {
-          this->publish_state(i);
-          return;
-        }
-      }
-    });
-  }
+  void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
+  void set_select_id(uint8_t select_id) { this->select_id_ = select_id; }
+  void set_select_mappings(std::initializer_list<uint8_t> mappings) { this->mappings_ = mappings; }
 
  protected:
-  void control(size_t index) override {
-    if (index < this->mappings_.size())
-      this->parent_->set_datapoint_value(this->datapoint_id_, this->mappings_[index]);
-  }
+  void control(size_t index) override;
 
-  Granwin *parent_{nullptr};
-  std::vector<uint32_t> mappings_;
-  uint8_t datapoint_id_{0};
+  Granwin *parent_;
+  bool optimistic_ = false;
+  uint8_t select_id_;
+  FixedVector<uint8_t> mappings_;
 };
 
 }  // namespace esphome::granwin

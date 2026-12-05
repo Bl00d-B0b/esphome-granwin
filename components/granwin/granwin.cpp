@@ -1,256 +1,354 @@
 #include "granwin.h"
-
-#include <cinttypes>
-#include <cstdlib>
-#include <cstring>
-
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
-
 #include "esphome/core/util.h"
+#include <cstdlib>
+#include <cstring>
 
-#ifdef USE_CAPTIVE_PORTAL
-#include "esphome/components/captive_portal/captive_portal.h"
-#endif
 #ifdef USE_NETWORK
 #include "esphome/components/network/util.h"
 #endif
+
 #ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
+#endif
+
+#ifdef USE_CAPTIVE_PORTAL
+#include "esphome/components/captive_portal/captive_portal.h"
 #endif
 
 namespace esphome::granwin {
 
 ESPHOME_LOG_TAG(TAG, "granwin");
 
-// Frame: HDR CMD LEN DATA[LEN] SUM FE. SUM is the 8-bit sum of all bytes before it.
-static constexpr uint8_t TX_HEADER_0 = 0xAA;
-static constexpr uint8_t TX_HEADER_1 = 0x55;
-static constexpr uint8_t RX_HEADER_0 = 0x55;
-static constexpr uint8_t RX_HEADER_1 = 0xAA;
+static constexpr uint32_t PRODUCT_QUERY_INTERVAL_ID = 0;
+static constexpr uint32_t WIFI_STATUS_INTERVAL_ID = 1;
+// The module's stock firmware asks every 200 ms without limit; this stops after a minute
+static constexpr uint32_t PRODUCT_QUERY_INTERVAL = 200;
+static constexpr uint16_t MAX_PRODUCT_QUERIES = 300;
+static constexpr uint32_t RECEIVE_TIMEOUT = 300;
 static constexpr uint8_t FRAME_END = 0xFE;
-static constexpr size_t FRAME_OVERHEAD = 6;
 
-static constexpr uint8_t CMD_RESTORE = 0x04;
-static constexpr uint8_t CMD_NETWORK_STATUS = 0x05;
-static constexpr uint8_t CMD_RESET = 0x08;
-static constexpr uint8_t CMD_DATE = 0x09;
-static constexpr uint8_t CMD_PRODUCT_ID = 0x10;
-static constexpr uint8_t CMD_PROPERTY_SET = 0x80;
-static constexpr uint8_t CMD_PROPERTY_REPORT = 0x81;
-static constexpr uint8_t CMD_PROPERTY_QUERY = 0x82;
-
-// Report acknowledgement, sent twice as by the module's stock firmware: received, then handled.
-static constexpr uint8_t ACK_RECEIVED = 0x01;
-static constexpr uint8_t ACK_OK = 0x02;
-
-// Network states; 0 is the state before the first connection
-static constexpr uint8_t NETWORK_LOST = 1;
-static constexpr uint8_t NETWORK_CONNECTED = 2;
-static constexpr uint8_t NETWORK_NOT_PROVISIONED = 3;
-static constexpr uint8_t NETWORK_ONLINE = 4;
-static constexpr uint32_t NETWORK_CHECK_INTERVAL_MS = 1000;
-
-// The stock firmware asks without limit; this stops after a minute
-static constexpr uint32_t PRODUCT_ID_REQUEST_INTERVAL_MS = 200;
-static constexpr uint16_t PRODUCT_ID_MAX_REQUESTS = 300;
-
-#ifdef USE_UART_TX_BREAK
-// action: reset reboots the module when this many resets in a row brought no frame
-static constexpr uint8_t MAX_UNANSWERED_RESETS = 3;
+static bool network_is_connected() {
+#ifdef USE_NETWORK
+  return network::is_connected();
+#else
+  return false;
 #endif
+}
 
-static constexpr uint8_t TYPE_STRING = 0xBF;
-static constexpr uint8_t TYPE_RAW = 0xAF;
+// Size in bytes of an integer datapoint type, 0 for any other type
+static size_t integer_size(uint8_t type) {
+  const size_t size = type & 0x0F;
+  const bool known = type <= 0x18 || (type >= 0x21 && type <= 0x28) || (type >= 0x41 && type <= 0x48) || type == 0x51;
+  return known && size >= 1 && size <= 4 ? size : 0;
+}
 
-// Frames longer than this are logged truncated
-static constexpr size_t LOG_MAX_BYTES = 64;
-
-// Integer types; the low nibble is the value size in bytes
-static bool is_integer_type(uint8_t type) {
-  uint8_t size = type & 0x0F;
-  return size >= 1 && size <= 4 &&
-         (type <= 0x18 || (type >= 0x21 && type <= 0x28) || (type >= 0x41 && type <= 0x48) || type == 0x51);
+void Granwin::setup() {
+  // As the module's stock firmware does from boot: ask for the product id until the MCU answers
+  this->set_interval(PRODUCT_QUERY_INTERVAL_ID, PRODUCT_QUERY_INTERVAL, [this] {
+    this->send_command_(GranwinCommandType::PRODUCT_QUERY, nullptr, 0);
+    if (++this->product_queries_ == MAX_PRODUCT_QUERIES) {
+      ESP_LOGW(TAG, "MCU did not answer the product query");
+      this->cancel_interval(PRODUCT_QUERY_INTERVAL_ID);
+    }
+  });
+  this->set_interval(WIFI_STATUS_INTERVAL_ID, 1000, [this] {
+    this->send_wifi_status_();
+#ifdef USE_GRANWIN_MCU_WATCHDOG
+    this->check_mcu_watchdog_();
+#endif
+  });
 }
 
 void Granwin::loop() {
-  uint8_t byte;
-  while (this->available() && this->read_byte(&byte)) {
-    if (this->rx_len_ == this->rx_buf_.size())
-      this->rx_len_ = 0;
-    this->rx_buf_[this->rx_len_++] = byte;
-  }
-
-  size_t start = 0;
-  while (this->rx_len_ - start >= 2) {
-    const uint8_t *frame = this->rx_buf_.data() + start;
-    size_t avail = this->rx_len_ - start;
-    if (frame[0] != RX_HEADER_0 || frame[1] != RX_HEADER_1) {
-      start++;
-      continue;
-    }
-    if (avail < 4)
-      break;
-    size_t len = frame[3] + FRAME_OVERHEAD;
-    if (avail < len)
-      break;
-    uint8_t sum = 0;
-    for (size_t i = 0; i < len - 2; i++)
-      sum += frame[i];
-    if (frame[len - 1] != FRAME_END || frame[len - 2] != sum) {
-      char hex[format_hex_pretty_size(LOG_MAX_BYTES)];
-      ESP_LOGW(TAG, "Invalid frame: %s", format_hex_pretty_to(hex, frame, len, ' '));
-      start++;
-      continue;
-    }
-    this->handle_frame_(frame, len);
-    start += len;
-    this->last_frame_ = App.get_loop_component_start_time();
-    this->mcu_watchdog_queried_ = false;
-    this->mcu_resets_ = 0;
-    if (this->mcu_silent_) {
-      this->mcu_silent_ = false;
-      this->status_clear_warning();
-      ESP_LOGI(TAG, "MCU is responding again");
-    }
-  }
-  if (start > 0) {
-    this->rx_len_ -= start;
-    std::memmove(this->rx_buf_.data(), this->rx_buf_.data() + start, this->rx_len_);
-  }
-
-  uint32_t now = App.get_loop_component_start_time();
-#ifdef USE_UART_TX_BREAK
-  if (this->tx_break_active_) {
-    if (now - this->tx_break_start_ < this->mcu_watchdog_reset_time_)
-      return;
-    this->tx_break_active_ = false;
-    this->parent_->set_tx_break(false);
-    // Start over as after boot
-    this->product_id_requests_ = 0;
-    this->network_state_ = 0;
-  }
-#endif
-  // As the stock firmware does from boot: ask for the product id until the MCU answers
-  if (this->product_id_requests_ < PRODUCT_ID_MAX_REQUESTS &&
-      now - this->last_product_id_request_ >= PRODUCT_ID_REQUEST_INTERVAL_MS) {
-    this->last_product_id_request_ = now;
-    this->product_id_requests_++;
-    uint8_t none = 0;
-    this->send_frame_(CMD_PRODUCT_ID, &none, 0);
-    if (this->product_id_requests_ == PRODUCT_ID_MAX_REQUESTS) {
-      ESP_LOGW(TAG, "MCU did not answer the product id request");
-    }
-  }
-  if (now - this->last_network_check_ < NETWORK_CHECK_INTERVAL_MS)
-    return;
-  this->last_network_check_ = now;
-  this->check_mcu_watchdog_(now);
-  uint8_t state = this->get_network_state_();
-  if (state == this->network_state_)
-    return;
-  bool was_up = this->network_state_ == NETWORK_CONNECTED || this->network_state_ == NETWORK_ONLINE;
-  this->network_state_ = state;
-  this->send_network_status_();
-  if (!was_up && (state == NETWORK_CONNECTED || state == NETWORK_ONLINE))
-    this->query_datapoints();
-}
-
-uint8_t Granwin::get_network_state_() const {
-#ifdef USE_CAPTIVE_PORTAL
-  if (captive_portal::global_captive_portal != nullptr && captive_portal::global_captive_portal->is_active())
-    return NETWORK_NOT_PROVISIONED;
-#endif
-#ifdef USE_NETWORK
-  if (!network::is_connected())
-    return this->network_state_ == 0 ? 0 : NETWORK_LOST;
-#endif
-#if defined(USE_API) || defined(USE_MQTT)
-  if (!remote_is_connected())
-    return NETWORK_CONNECTED;
-#endif
-  return NETWORK_ONLINE;
-}
-
-void Granwin::check_mcu_watchdog_(uint32_t now) {
-  if (this->mcu_watchdog_timeout_ == 0)
-    return;
-  uint32_t silent = now - this->last_frame_;
-  // Halfway to the timeout, ask once: a healthy MCU answers a query
-  if (!this->mcu_watchdog_queried_ && silent >= this->mcu_watchdog_timeout_ / 2) {
-    this->mcu_watchdog_queried_ = true;
-    ESP_LOGD(TAG, "No frame from the MCU for %" PRIu32 " s, querying", silent / 1000);
-    this->query_datapoints();
-  }
-  if (silent < this->mcu_watchdog_timeout_)
-    return;
-  if (!this->mcu_silent_) {
-    this->mcu_silent_ = true;
-    ESP_LOGE(TAG, "No frame from the MCU for %" PRIu32 " s", silent / 1000);
-    this->status_set_warning(LOG_STR("MCU not responding"));
-  }
-#ifdef USE_UART_TX_BREAK
-  if (this->mcu_watchdog_reset_time_ != 0) {
-    // Hold TX low to restart the MCU's UART, then wait a full timeout for a frame
-    if (this->mcu_resets_ < MAX_UNANSWERED_RESETS && this->parent_->set_tx_break(true)) {
-      this->mcu_resets_++;
-      this->tx_break_active_ = true;
-      this->tx_break_start_ = now;
-      this->last_frame_ = now;
-      this->mcu_watchdog_queried_ = false;
-      ESP_LOGW(TAG, "Resetting the MCU link (%u of %u)", this->mcu_resets_, MAX_UNANSWERED_RESETS);
-      return;
-    }
-    ESP_LOGE(TAG, "Resets did not help, rebooting");
-    App.safe_reboot();
-    return;
-  }
-#endif
-  if (this->mcu_watchdog_reboot_) {
-    this->mcu_watchdog_reboot_ = false;
-    ESP_LOGE(TAG, "Rebooting");
-    App.safe_reboot();
-  }
+  auto handler = [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); };
+  this->read_frames(this->reader_, handler, App.get_loop_component_start_time(), this->last_rx_char_timestamp_,
+                    RECEIVE_TIMEOUT);
 }
 
 void Granwin::dump_config() {
   ESP_LOGCONFIG(TAG, "Granwin:");
-  if (this->product_id_ != 0) {
-    ESP_LOGCONFIG(TAG, "  Product id: 0x%04X", this->product_id_);
+  this->dump_datapoints_();
+  if (this->product_received_) {
+    ESP_LOGCONFIG(TAG, "  Product: 0x%04X", this->product_id_);
   }
-  if (this->mcu_watchdog_timeout_ != 0) {
-    const LogString *action = this->mcu_watchdog_reboot_ ? LOG_STR("reboot") : LOG_STR("warning");
-#ifdef USE_UART_TX_BREAK
-    if (this->mcu_watchdog_reset_time_ != 0)
-      action = LOG_STR("reset");
+#ifdef USE_GRANWIN_MCU_WATCHDOG
+  ESP_LOGCONFIG(TAG, "  MCU Watchdog: reboot after %" PRIu32 " s without a frame", this->watchdog_timeout_ / 1000);
 #endif
-    ESP_LOGCONFIG(TAG, "  MCU watchdog: %s after %" PRIu32 " s without a frame", LOG_STR_ARG(action),
-                  this->mcu_watchdog_timeout_ / 1000);
-  }
-#ifdef USE_UART_TX_BREAK
-  if (this->mcu_watchdog_reset_time_ != 0) {
-    ESP_LOGCONFIG(TAG, "  Reset time: %" PRIu32 " ms", this->mcu_watchdog_reset_time_);
-  }
+#ifdef USE_GRANWIN_DUMP_PUBLISHER
+  if (this->dump_publisher_ != nullptr)
+    this->dump_publisher_();
 #endif
-  for (const auto &datapoint : this->datapoints_) {
-    if (datapoint.is_string() || datapoint.is_raw()) {
-      ESP_LOGCONFIG(TAG, "  Datapoint %u: type 0x%02X, %u bytes", datapoint.id, datapoint.type,
-                    (unsigned) datapoint.raw.size());
+}
+
+void Granwin::dump_datapoints_() {
+  for (auto &info : this->datapoints_) {
+    if (info.type == DATAPOINT_TYPE_RAW) {
+      char hex_buf[format_hex_pretty_size(MAX_DATAPOINT_LOG_BYTES)];
+      ESP_LOGCONFIG(TAG, "  Datapoint %u: raw (value: %s)", info.id,
+                    format_hex_pretty_to(hex_buf, info.value_raw.data(), info.value_raw.size()));
+    } else if (info.type == DATAPOINT_TYPE_STRING) {
+      ESP_LOGCONFIG(TAG, "  Datapoint %u: string value (value: %s)", info.id, info.value_string.c_str());
     } else {
-      ESP_LOGCONFIG(TAG, "  Datapoint %u: type 0x%02X, value %" PRIu32, datapoint.id, datapoint.type, datapoint.value);
+      ESP_LOGCONFIG(TAG, "  Datapoint %u: type 0x%02X (value: %" PRIu32 ")", info.id, info.type, info.value_uint);
     }
   }
 }
 
-void Granwin::register_listener_(uint8_t datapoint_id, Callback<void(const GranwinDatapoint &)> func) {
-  this->listeners_.push_back(GranwinDatapointListener{
-      .datapoint_id = datapoint_id,
-      .on_datapoint = func,
-  });
+bool Granwin::handle_frame_(const uint8_t *frame, size_t len) {
+  // Before the end byte: sum of all bytes before it, header included, modulo 256
+  const uint8_t rx_checksum = frame[len - 2];
+  const uint8_t calc_checksum = sum_bytes(frame, len - 2);
+  if (rx_checksum != calc_checksum || frame[len - 1] != FRAME_END) {
+    ESP_LOGW(TAG, "Granwin Received invalid message checksum %02X!=%02X", rx_checksum, calc_checksum);
+    return false;
+  }
+  const uint8_t command = frame[2];
+  const uint8_t *message_data = frame + GranwinLength::PAYLOAD_AT;
+  const size_t length = len - GranwinLength::PAYLOAD_AT - 2;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+  char hex_buf[format_hex_pretty_size(MAX_DATAPOINT_LOG_BYTES)];
+  ESP_LOGV(TAG, "Received Granwin: CMD=0x%02X DATA=[%s]", command, format_hex_pretty_to(hex_buf, message_data, length));
+#endif
+#ifdef USE_GRANWIN_MCU_WATCHDOG
+  this->last_frame_timestamp_ = millis();
+  this->watchdog_queried_ = false;
+#endif
+  this->handle_command_(command, message_data, length);
+  return true;
+}
+
+void Granwin::handle_command_(uint8_t command, const uint8_t *buffer, size_t len) {
+  switch (static_cast<GranwinCommandType>(command)) {
+    case GranwinCommandType::DATAPOINT_REPORT: {
+      // Acknowledged twice, as the module's stock firmware does: received, then handled
+      uint8_t ack = 0x01;
+      this->send_command_(GranwinCommandType::DATAPOINT_REPORT, &ack, 1);
+      ack = 0x02;
+      this->send_command_(GranwinCommandType::DATAPOINT_REPORT, &ack, 1);
+      this->handle_datapoints_(buffer, len);
+      break;
+    }
+    case GranwinCommandType::DATAPOINT_QUERY:
+      this->handle_datapoints_(buffer, len);
+      break;
+    case GranwinCommandType::DATAPOINT_DELIVER:
+      ESP_LOGV(TAG, "MCU acknowledged the datapoint command");
+      break;
+    case GranwinCommandType::WIFI_STATE:
+      this->send_wifi_status_(true);
+      break;
+    case GranwinCommandType::LOCAL_TIME_QUERY:
+      this->send_local_time_();
+      break;
+    case GranwinCommandType::PRODUCT_QUERY:
+      if (len >= 2) {
+        this->product_id_ = encode_uint16(buffer[0], buffer[1]);
+        this->product_received_ = true;
+        this->cancel_interval(PRODUCT_QUERY_INTERVAL_ID);
+        ESP_LOGD(TAG, "Product: 0x%04X", this->product_id_);
+      }
+      break;
+    case GranwinCommandType::MODULE_RESTART: {
+      // Byte for byte the reply of the module's stock firmware: one data byte although the length is 0
+      static constexpr uint8_t REPLY[] = {0xAA, 0x55, 0x04, 0x00, 0x00, 0x03, FRAME_END};
+      ESP_LOGW(TAG, "MCU requested a restart, rebooting");
+      this->write_array(REPLY, sizeof(REPLY));
+      (void) this->flush();
+      App.safe_reboot();
+      break;
+    }
+    case GranwinCommandType::WIFI_RESET: {
+      uint8_t ok = 0x01;
+      ESP_LOGW(TAG, "MCU requested a network reset");
+      this->send_command_(GranwinCommandType::WIFI_RESET, &ok, 1);
+      this->reset_callback_.call();
+      break;
+    }
+    default:
+      ESP_LOGE(TAG, "Invalid command (0x%02X) received", command);
+  }
+}
+
+void Granwin::handle_datapoints_(const uint8_t *buffer, size_t len) {
+  // Datapoint count, then per datapoint: id, type, value. A raw or string value has two length bytes first
+  if (len == 0)
+    return;
+  uint8_t count = buffer[0];
+  buffer++;
+  len--;
+  while (count-- != 0) {
+    if (len < 2)
+      return;
+    GranwinDatapoint datapoint{};
+    datapoint.id = buffer[0];
+    datapoint.type = buffer[1];
+    buffer += 2;
+    len -= 2;
+    if (datapoint.is_integer()) {
+      datapoint.len = integer_size(datapoint.type);
+      if (datapoint.len == 0 || datapoint.len > len) {
+        ESP_LOGW(TAG, "Datapoint %u has an invalid type 0x%02X or is cut off", datapoint.id, datapoint.type);
+        return;
+      }
+      for (size_t i = 0; i < datapoint.len; i++)
+        datapoint.value_uint = (datapoint.value_uint << 8) | buffer[i];
+      ESP_LOGD(TAG, "Datapoint %u update to %" PRIu32, datapoint.id, datapoint.value_uint);
+    } else {
+      if (len < 2 || encode_uint16(buffer[0], buffer[1]) > len - 2) {
+        ESP_LOGW(TAG, "Datapoint %u is cut off", datapoint.id);
+        return;
+      }
+      datapoint.len = buffer[1];
+      buffer += 2;
+      len -= 2;
+      if (datapoint.type == DATAPOINT_TYPE_STRING) {
+        datapoint.value_string.assign(reinterpret_cast<const char *>(buffer), datapoint.len);
+        ESP_LOGD(TAG, "Datapoint %u update to %s", datapoint.id, datapoint.value_string.c_str());
+      } else {
+        datapoint.value_raw.assign(buffer, buffer + datapoint.len);
+        char hex_buf[format_hex_pretty_size(MAX_DATAPOINT_LOG_BYTES)];
+        ESP_LOGD(TAG, "Datapoint %u update to %s", datapoint.id, format_hex_pretty_to(hex_buf, buffer, datapoint.len));
+      }
+    }
+    buffer += datapoint.len;
+    len -= datapoint.len;
+    this->handle_datapoint_(datapoint);
+  }
+}
+
+void Granwin::handle_datapoint_(const GranwinDatapoint &datapoint) {
+  // drop update if datapoint is in ignore_mcu_datapoint_update list
+  for (auto i : this->ignore_mcu_update_on_datapoints_) {
+    if (datapoint.id == i) {
+      ESP_LOGV(TAG, "Datapoint %u found in ignore_mcu_update_on_datapoints list, dropping MCU update", datapoint.id);
+      return;
+    }
+  }
+
+  // Update internal datapoints
+  bool found = false;
+  for (auto &other : this->datapoints_) {
+    if (other.id == datapoint.id) {
+      other = datapoint;
+      found = true;
+    }
+  }
+  if (!found) {
+    this->datapoints_.push_back(datapoint);
+  }
+
+  // Run through listeners
+  for (auto &listener : this->listeners_) {
+    if (listener.datapoint_id == datapoint.id)
+      listener.on_datapoint.call(datapoint);
+  }
+}
+
+void Granwin::send_command_(GranwinCommandType command, const uint8_t *payload, size_t len) {
+  // AA 55, command, payload length, payload, checksum, FE
+  uint8_t frame[MAX_FRAME_SIZE] = {0xAA, 0x55, static_cast<uint8_t>(command), static_cast<uint8_t>(len)};
+  if (len != 0)
+    memcpy(frame + 4, payload, len);
+  frame[len + 4] = sum_bytes(frame, len + 4);
+  frame[len + 5] = FRAME_END;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+  char hex_buf[format_hex_pretty_size(MAX_DATAPOINT_LOG_BYTES)];
+  ESP_LOGV(TAG, "Sending Granwin: CMD=0x%02X DATA=[%s]", static_cast<uint8_t>(command),
+           format_hex_pretty_to(hex_buf, frame + 4, len));
+#endif
+  this->write_array(frame, len + 6);
+}
+
+void Granwin::send_datapoint_command_(uint8_t datapoint_id, uint8_t datapoint_type, const uint8_t *data, size_t len) {
+  // One datapoint: count, id, type, then for a raw or string value two length bytes
+  uint8_t buffer[255] = {1, datapoint_id, datapoint_type};
+  size_t pos = 3;
+  if (integer_size(datapoint_type) == 0) {
+    buffer[pos++] = 0;
+    buffer[pos++] = len;
+  }
+  if (len > sizeof(buffer) - pos) {
+    ESP_LOGE(TAG, "Value of datapoint %u is too long", datapoint_id);
+    return;
+  }
+  memcpy(buffer + pos, data, len);
+  this->send_command_(GranwinCommandType::DATAPOINT_DELIVER, buffer, pos + len);
+}
+
+void Granwin::send_datapoint_query_() {
+  // Count, then the ids: the MCU reports only the datapoints it is asked for
+  uint8_t buffer[255];
+  size_t len = 1;
+  for (const auto &listener : this->listeners_) {
+    if (len < sizeof(buffer) && memchr(buffer + 1, listener.datapoint_id, len - 1) == nullptr)
+      buffer[len++] = listener.datapoint_id;
+  }
+  if (len == 1)
+    return;
+  buffer[0] = len - 1;
+  this->send_command_(GranwinCommandType::DATAPOINT_QUERY, buffer, len);
+}
+
+void Granwin::set_integer_datapoint_value(uint8_t datapoint_id, uint32_t value) {
+  ESP_LOGD(TAG, "Setting datapoint %u to %" PRIu32, datapoint_id, value);
   const GranwinDatapoint *datapoint = this->get_datapoint_(datapoint_id);
-  if (datapoint != nullptr)
-    func.call(*datapoint);
+  if (datapoint == nullptr) {
+    // The type gives the size of the value, so the MCU has to report first
+    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+    this->send_datapoint_query_();
+    return;
+  }
+  if (!datapoint->is_integer()) {
+    ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
+    return;
+  }
+  if (datapoint->value_uint == value) {
+    ESP_LOGV(TAG, "Not sending unchanged value");
+    return;
+  }
+  uint8_t data[4];
+  for (size_t i = 0; i < datapoint->len; i++)
+    data[i] = value >> (8 * (datapoint->len - 1 - i));
+  this->send_datapoint_command_(datapoint_id, datapoint->type, data, datapoint->len);
+}
+
+void Granwin::set_raw_datapoint_value(uint8_t datapoint_id, const std::vector<uint8_t> &value) {
+  char hex_buf[format_hex_pretty_size(MAX_DATAPOINT_LOG_BYTES)];
+  ESP_LOGD(TAG, "Setting datapoint %u to %s", datapoint_id, format_hex_pretty_to(hex_buf, value.data(), value.size()));
+  const GranwinDatapoint *datapoint = this->get_datapoint_(datapoint_id);
+  if (datapoint == nullptr) {
+    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+  } else if (datapoint->type != DATAPOINT_TYPE_RAW) {
+    ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
+    return;
+  } else if (datapoint->value_raw == value) {
+    ESP_LOGV(TAG, "Not sending unchanged value");
+    return;
+  }
+  this->send_datapoint_command_(datapoint_id, DATAPOINT_TYPE_RAW, value.data(), value.size());
+}
+
+void Granwin::set_string_datapoint_value(uint8_t datapoint_id, const std::string &value) {
+  ESP_LOGD(TAG, "Setting datapoint %u to %s", datapoint_id, value.c_str());
+  const GranwinDatapoint *datapoint = this->get_datapoint_(datapoint_id);
+  if (datapoint == nullptr) {
+    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+  } else if (datapoint->type != DATAPOINT_TYPE_STRING) {
+    ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
+    return;
+  } else if (datapoint->value_string == value) {
+    ESP_LOGV(TAG, "Not sending unchanged value");
+    return;
+  }
+  this->send_datapoint_command_(datapoint_id, DATAPOINT_TYPE_STRING, reinterpret_cast<const uint8_t *>(value.data()),
+                                value.size());
+}
+
+void Granwin::set_string_datapoint_value(uint8_t datapoint_id, const char *value) {
+  this->set_string_datapoint_value(datapoint_id, std::string(value));
 }
 
 const GranwinDatapoint *Granwin::get_datapoint_(uint8_t datapoint_id) const {
@@ -261,226 +359,101 @@ const GranwinDatapoint *Granwin::get_datapoint_(uint8_t datapoint_id) const {
   return nullptr;
 }
 
-void Granwin::handle_frame_(const uint8_t *frame, size_t len) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  char hex[format_hex_pretty_size(LOG_MAX_BYTES)];
-  ESP_LOGV(TAG, "<<< %s", format_hex_pretty_to(hex, frame, len, ' '));
+void Granwin::register_listener_(uint8_t datapoint_id, Callback<void(const GranwinDatapoint &)> func) {
+  this->listeners_.push_back(GranwinDatapointListener{
+      .datapoint_id = datapoint_id,
+      .on_datapoint = func,
+  });
+
+  // Run through existing datapoints
+  for (auto &datapoint : this->datapoints_) {
+    if (datapoint.id == datapoint_id)
+      func.call(datapoint);
+  }
+}
+
+uint8_t Granwin::get_wifi_status_code_() {
+  // 1: not connected, 2: connected, 3: not provisioned, 4: connected to "the cloud"
+  uint8_t status = 0x01;
+
+  if (network_is_connected()) {
+    status = remote_is_connected() ? 0x04 : 0x02;
+  } else {
+#ifdef USE_CAPTIVE_PORTAL
+    if (captive_portal::global_captive_portal != nullptr && captive_portal::global_captive_portal->is_active()) {
+      status = 0x03;
+    }
 #endif
-  uint8_t cmd = frame[2];
-  const uint8_t *data = frame + 4;
-  size_t data_len = frame[3];
-  switch (cmd) {
-    case CMD_PROPERTY_REPORT: {
-      uint8_t ack = ACK_RECEIVED;
-      this->send_frame_(CMD_PROPERTY_REPORT, &ack, 1);
-      ack = ACK_OK;
-      this->send_frame_(CMD_PROPERTY_REPORT, &ack, 1);
-      this->handle_datapoints_(data, data_len);
-      break;
-    }
-    case CMD_PROPERTY_QUERY:
-      this->handle_datapoints_(data, data_len);
-      break;
-    case CMD_PROPERTY_SET:
-      ESP_LOGV(TAG, "Set acknowledged");
-      break;
-    case CMD_NETWORK_STATUS:
-      this->send_network_status_();
-      break;
-    case CMD_DATE:
-      this->send_date_();
-      break;
-    case CMD_PRODUCT_ID:
-      if (data_len >= 2) {
-        this->product_id_ = encode_uint16(data[0], data[1]);
-        this->product_id_requests_ = PRODUCT_ID_MAX_REQUESTS;
-        ESP_LOGD(TAG, "Product id 0x%04X", this->product_id_);
-      }
-      break;
-    case CMD_RESTORE: {
-      // Reply byte for byte as the stock firmware: one data byte although LEN is 0
-      static constexpr uint8_t REPLY[] = {TX_HEADER_0, TX_HEADER_1, CMD_RESTORE, 0x00, 0x00, 0x03, FRAME_END};
-      ESP_LOGW(TAG, "MCU asked for a restart");
-      this->write_array(REPLY, sizeof(REPLY));
-      (void) this->flush();
-      App.safe_reboot();
-      break;
-    }
-    case CMD_RESET: {
-      uint8_t ok = 1;
-      ESP_LOGW(TAG, "MCU asked for a network reset");
-      this->send_frame_(CMD_RESET, &ok, 1);
-      this->reset_callbacks_.call();
-      break;
-    }
-    default:
-      ESP_LOGD(TAG, "Unhandled command 0x%02X, %u bytes", cmd, (unsigned) data_len);
-      break;
-  }
+  };
+
+  return status;
 }
 
-void Granwin::handle_datapoints_(const uint8_t *data, size_t len) {
-  if (len == 0)
-    return;
-  size_t pos = 1;
-  for (uint8_t i = 0; i < data[0]; i++) {
-    if (pos + 2 > len)
-      break;
-    GranwinDatapoint datapoint{.id = data[pos], .type = data[pos + 1], .value = 0, .raw = {}};
-    pos += 2;
-    if (datapoint.type == TYPE_STRING || datapoint.type == TYPE_RAW) {
-      // Two length bytes; a frame holds less than 256, so the first is 0
-      if (pos + 2 > len || pos + 2 + encode_uint16(data[pos], data[pos + 1]) > len) {
-        ESP_LOGW(TAG, "Datapoint %u: truncated", datapoint.id);
-        break;
-      }
-      size_t size = data[pos + 1];
-      pos += 2;
-      datapoint.raw.assign(data + pos, data + pos + size);
-      pos += size;
-      ESP_LOGV(TAG, "Datapoint %u update, %u bytes", datapoint.id, (unsigned) size);
-    } else {
-      size_t size = datapoint.type & 0x0F;
-      if (!is_integer_type(datapoint.type) || pos + size > len) {
-        ESP_LOGW(TAG, "Datapoint %u: invalid type 0x%02X", datapoint.id, datapoint.type);
-        break;
-      }
-      for (size_t b = 0; b < size; b++)
-        datapoint.value = (datapoint.value << 8) | data[pos + b];
-      pos += size;
-      ESP_LOGV(TAG, "Datapoint %u update to %" PRIu32, datapoint.id, datapoint.value);
-    }
-
-    bool found = false;
-    for (auto &other : this->datapoints_) {
-      if (other.id == datapoint.id) {
-        other = datapoint;
-        found = true;
-        break;
-      }
-    }
-    if (!found)
-      this->datapoints_.push_back(datapoint);
-
-    for (auto &listener : this->listeners_) {
-      if (listener.datapoint_id == datapoint.id)
-        listener.on_datapoint.call(datapoint);
-    }
-  }
-}
-
-void Granwin::set_datapoint_value(uint8_t datapoint_id, uint32_t value) {
-  const GranwinDatapoint *datapoint = this->get_datapoint_(datapoint_id);
-  if (datapoint == nullptr) {
-    ESP_LOGW(TAG, "Datapoint %u: not reported yet, cannot set", datapoint_id);
-    this->query_datapoints();
-    return;
-  }
-  this->set_datapoint_value(datapoint_id, datapoint->type, value);
-}
-
-void Granwin::set_datapoint_value(uint8_t datapoint_id, uint8_t type, uint32_t value) {
-  if (!is_integer_type(type)) {
-    ESP_LOGW(TAG, "Datapoint %u: cannot set type 0x%02X", datapoint_id, type);
-    return;
-  }
-  uint8_t data[7] = {1, datapoint_id, type};
-  size_t size = type & 0x0F;
-  for (size_t b = 0; b < size; b++)
-    data[3 + b] = value >> (8 * (size - 1 - b));
-  ESP_LOGD(TAG, "Setting datapoint %u to %" PRIu32, datapoint_id, value);
-  this->send_frame_(CMD_PROPERTY_SET, data, 3 + size);
-}
-
-void Granwin::set_datapoint_string(uint8_t datapoint_id, const std::string &value) {
-  ESP_LOGD(TAG, "Setting datapoint %u to '%s'", datapoint_id, value.c_str());
-  this->send_datapoint_bytes_(datapoint_id, TYPE_STRING, reinterpret_cast<const uint8_t *>(value.data()), value.size());
-}
-
-void Granwin::set_datapoint_raw(uint8_t datapoint_id, const std::vector<uint8_t> &value) {
-  ESP_LOGD(TAG, "Setting datapoint %u, %u raw bytes", datapoint_id, (unsigned) value.size());
-  this->send_datapoint_bytes_(datapoint_id, TYPE_RAW, value.data(), value.size());
-}
-
-void Granwin::send_datapoint_bytes_(uint8_t datapoint_id, uint8_t type, const uint8_t *value, size_t len) {
-  // Count, id, type and two length bytes come before the value
-  uint8_t data[255] = {1, datapoint_id, type, 0, static_cast<uint8_t>(len)};
-  if (len > sizeof(data) - 5) {
-    ESP_LOGW(TAG, "Datapoint %u: %u bytes do not fit in a frame", datapoint_id, (unsigned) len);
-    return;
-  }
-  std::memcpy(data + 5, value, len);
-  this->send_frame_(CMD_PROPERTY_SET, data, 5 + len);
-}
-
-void Granwin::query_datapoints() {
-  if (this->listeners_.empty())
-    return;
-  uint8_t data[256];
-  size_t len = 1;
-  for (const auto &listener : this->listeners_) {
-    if (len < sizeof(data) && std::memchr(data + 1, listener.datapoint_id, len - 1) == nullptr)
-      data[len++] = listener.datapoint_id;
-  }
-  data[0] = len - 1;
-  this->send_frame_(CMD_PROPERTY_QUERY, data, len);
-}
-
-void Granwin::send_frame_(uint8_t cmd, const uint8_t *data, size_t len) {
-#ifdef USE_UART_TX_BREAK
-  if (this->tx_break_active_)
-    return;
-#endif
-  uint8_t frame[255 + FRAME_OVERHEAD];
-  frame[0] = TX_HEADER_0;
-  frame[1] = TX_HEADER_1;
-  frame[2] = cmd;
-  frame[3] = len;
-  std::memcpy(frame + 4, data, len);
-  uint8_t sum = 0;
-  for (size_t i = 0; i < len + 4; i++)
-    sum += frame[i];
-  frame[len + 4] = sum;
-  frame[len + 5] = FRAME_END;
-  this->write_array(frame, len + FRAME_OVERHEAD);
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  char hex[format_hex_pretty_size(LOG_MAX_BYTES)];
-  ESP_LOGV(TAG, ">>> %s", format_hex_pretty_to(hex, frame, len + FRAME_OVERHEAD, ' '));
-#endif
-}
-
-void Granwin::send_network_status_() {
-  // State, then 1 if the RSSI is >= 0 (else 0), then |RSSI|
-  int rssi = 0;
+int8_t Granwin::get_wifi_rssi_() {
 #ifdef USE_WIFI
-  if (this->network_state_ != 0 && wifi::global_wifi_component != nullptr)
-    rssi = wifi::global_wifi_component->wifi_rssi();
+  if (wifi::global_wifi_component != nullptr)
+    return wifi::global_wifi_component->wifi_rssi();
 #endif
-  uint8_t data[3] = {this->network_state_, static_cast<uint8_t>(rssi >= 0 ? 1 : 0),
-                     static_cast<uint8_t>(std::abs(rssi))};
-  this->send_frame_(CMD_NETWORK_STATUS, data, sizeof(data));
+
+  return 0;
 }
 
-void Granwin::send_date_() {
+void Granwin::send_wifi_status_(bool force) {
+  uint8_t status = this->get_wifi_status_code_();
+
+  if (status == this->wifi_status_ && !force) {
+    return;
+  }
+
+  ESP_LOGD(TAG, "Sending WiFi Status");
+  const bool was_connected = this->wifi_status_ == 0x02 || this->wifi_status_ == 0x04;
+  this->wifi_status_ = status;
+  // Status, 1 for a signal strength of 0 dBm or more, the strength without its sign
+  const int8_t rssi = this->get_wifi_rssi_();
+  const uint8_t payload[] = {status, static_cast<uint8_t>(rssi >= 0 ? 1 : 0), static_cast<uint8_t>(abs(rssi))};
+  this->send_command_(GranwinCommandType::WIFI_STATE, payload, sizeof(payload));
+  // The entities get the state of the MCU once the module is connected
+  if (!was_connected && (status == 0x02 || status == 0x04))
+    this->send_datapoint_query_();
+}
+
+void Granwin::send_local_time_() {
 #ifdef USE_TIME
   if (this->time_id_ != nullptr) {
     ESPTime now = this->time_id_->now();
     if (now.is_valid()) {
-      // Year (big-endian), month, day, weekday (0 = Sunday), hour, minute, second
-      uint8_t data[8] = {static_cast<uint8_t>(now.year >> 8),
-                         static_cast<uint8_t>(now.year),
-                         now.month,
-                         now.day_of_month,
-                         static_cast<uint8_t>(now.day_of_week - 1),
-                         now.hour,
-                         now.minute,
-                         now.second};
-      this->send_frame_(CMD_DATE, data, sizeof(data));
+      ESP_LOGD(TAG, "Sending local time");
+      // Granwin days start from Sunday as 0, esphome uses Sunday as day 1
+      const uint8_t payload[] = {static_cast<uint8_t>(now.year >> 8),
+                                 static_cast<uint8_t>(now.year),
+                                 now.month,
+                                 now.day_of_month,
+                                 static_cast<uint8_t>(now.day_of_week - 1),
+                                 now.hour,
+                                 now.minute,
+                                 now.second};
+      this->send_command_(GranwinCommandType::LOCAL_TIME_QUERY, payload, sizeof(payload));
       return;
     }
   }
 #endif
-  ESP_LOGW(TAG, "Date requested, but no valid time");
+  ESP_LOGW(TAG, "LOCAL_TIME_QUERY is not answered: no valid time, check time_id");
 }
+
+#ifdef USE_GRANWIN_MCU_WATCHDOG
+void Granwin::check_mcu_watchdog_() {
+  // The MCU has no heartbeat; an idle one reports about once a minute
+  const uint32_t silent = millis() - this->last_frame_timestamp_;
+  // halfway to the timeout: a working MCU answers a query
+  if (!this->watchdog_queried_ && silent >= this->watchdog_timeout_ / 2) {
+    this->watchdog_queried_ = true;
+    this->send_datapoint_query_();
+  }
+  if (silent < this->watchdog_timeout_)
+    return;
+  ESP_LOGE(TAG, "MCU sent no frame for %" PRIu32 " s, rebooting", silent / 1000);
+  App.safe_reboot();
+}
+#endif
 
 }  // namespace esphome::granwin

@@ -1,29 +1,27 @@
 #pragma once
 
-#include <cmath>
-
 #include "esphome/components/granwin/granwin.h"
 #include "esphome/components/number/number.h"
 
 namespace esphome::granwin {
 
-/// The state follows the MCU's report, not the command.
 class GranwinNumber final : public number::Number {
  public:
+  // Called from generated code before setup, after the datapoint setters
+  void register_listeners();
+  // Called from the hub's dump_config()
+  void dump_child_config();
+  void set_number_id(uint8_t number_id) { this->number_id_ = number_id; }
+  void set_write_multiply(float factor) { this->multiply_by_ = factor; }
+
   void set_granwin_parent(Granwin *parent) { this->parent_ = parent; }
-  void set_datapoint_id(uint8_t datapoint_id) { this->datapoint_id_ = datapoint_id; }
-  void register_listeners() {
-    this->parent_->register_listener(
-        this->datapoint_id_, [this](const GranwinDatapoint &datapoint) { this->publish_state(datapoint.value); });
-  }
 
  protected:
-  void control(float value) override {
-    this->parent_->set_datapoint_value(this->datapoint_id_, static_cast<uint32_t>(std::lround(value)));
-  }
+  void control(float value) override;
 
-  Granwin *parent_{nullptr};
-  uint8_t datapoint_id_{0};
+  Granwin *parent_;
+  uint8_t number_id_{0};
+  float multiply_by_{1.0};
 };
 
 }  // namespace esphome::granwin

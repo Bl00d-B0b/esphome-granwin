@@ -18,6 +18,7 @@ CONFIG_SCHEMA = binary_sensor.binary_sensor_schema(GranwinBinarySensor).extend(
     {
         cv.GenerateID(CONF_GRANWIN_ID): cv.use_id(Granwin),
         cv.Required(CONF_SENSOR_DATAPOINT): cv.uint8_t,
+        # on while any of these bits is set; default: on while the value is not 0
         cv.Optional(CONF_BITMASK): cv.hex_uint32_t,
     }
 )
@@ -25,6 +26,10 @@ CONFIG_SCHEMA = binary_sensor.binary_sensor_schema(GranwinBinarySensor).extend(
 
 async def to_code(config: ConfigType) -> None:
     var = await binary_sensor.new_binary_sensor(config)
+
+    hub = await cg.add_variable(var.set_granwin_parent, config[CONF_GRANWIN_ID])
+
+    cg.add(var.set_sensor_id(config[CONF_SENSOR_DATAPOINT]))
     if (bitmask := config.get(CONF_BITMASK)) is not None:
         cg.add(var.set_bitmask(bitmask))
-    await register_granwin_child(var, config, config[CONF_SENSOR_DATAPOINT])
+    register_granwin_child(hub, var)

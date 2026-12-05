@@ -5,22 +5,22 @@
 
 namespace esphome::granwin {
 
-/// On when any bit of the bitmask is set in the datapoint value (default: any bit).
 class GranwinBinarySensor final : public binary_sensor::BinarySensor {
  public:
-  void set_granwin_parent(Granwin *parent) { this->parent_ = parent; }
-  void set_datapoint_id(uint8_t datapoint_id) { this->datapoint_id_ = datapoint_id; }
+  // Called from generated code before setup, after the datapoint setters
+  void register_listeners();
+  // Called from the hub's dump_config()
+  void dump_child_config();
+  void set_sensor_id(uint8_t sensor_id) { this->sensor_id_ = sensor_id; }
   void set_bitmask(uint32_t bitmask) { this->bitmask_ = bitmask; }
-  void register_listeners() {
-    this->parent_->register_listener(this->datapoint_id_, [this](const GranwinDatapoint &datapoint) {
-      this->publish_state((datapoint.value & this->bitmask_) != 0);
-    });
-  }
+
+  void set_granwin_parent(Granwin *parent) { this->parent_ = parent; }
 
  protected:
-  Granwin *parent_{nullptr};
-  uint32_t bitmask_{UINT32_MAX};
-  uint8_t datapoint_id_{0};
+  Granwin *parent_;
+  // On while any of these bits is set; all of them: on while the value is not 0
+  uint32_t bitmask_{0xFFFFFFFF};
+  uint8_t sensor_id_{0};
 };
 
 }  // namespace esphome::granwin

@@ -1,3 +1,4 @@
+import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
 from esphome.const import CONF_SWITCH_DATAPOINT
@@ -19,4 +20,8 @@ CONFIG_SCHEMA = switch.switch_schema(GranwinSwitch).extend(
 
 async def to_code(config: ConfigType) -> None:
     var = await switch.new_switch(config)
-    await register_granwin_child(var, config, config[CONF_SWITCH_DATAPOINT])
+
+    hub = await cg.add_variable(var.set_granwin_parent, config[CONF_GRANWIN_ID])
+
+    cg.add(var.set_switch_id(config[CONF_SWITCH_DATAPOINT]))
+    register_granwin_child(hub, var)
