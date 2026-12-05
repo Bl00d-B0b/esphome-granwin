@@ -55,14 +55,14 @@ change is reported 3 times, 3 s apart.
 
 Datapoint 6 is the number shown on the LCD as `Pxx` (official list in the Aqua Excel app FAQ):
 
-| Value | LCD | Meaning | Seen |
-| --- | --- | --- | --- |
-| 0 | - | no fault | yes |
-| 1 | P01 | no water protection (dry run: high rpm at no load, retries soft start after ~6 s) | yes |
-| 2 | P02 | pump stalled | not reproduced |
-| 4 | P04 | motor fault (start failed, e.g. pump unplugged; latched until the next on command) | yes |
-| 8 | P08 | controller fault | not reproduced |
-| 16 | P16 | power supply abnormal; the overflow cut-off triggers it, the MCU restarts ~10 s later | yes |
+| Value | LCD | Meaning |
+| --- | --- | --- |
+| 0 | - | no fault |
+| 1 | P01 | no water protection (dry run: high rpm at no load, retries soft start after ~6 s) |
+| 2 | P02 | pump stalled |
+| 4 | P04 | motor fault (start failed, e.g. pump unplugged; latched until the next on command) |
+| 8 | P08 | controller fault |
+| 16 | P16 | power supply abnormal; the overflow cut-off triggers it, the MCU restarts ~10 s later |
 
 ### Speed vs power
 

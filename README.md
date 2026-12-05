@@ -72,7 +72,6 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 
 - What makes the MCU send `0x04` or `0x08` (a key combination?).
 - How the MCU reacts to network states 2 and 3 (LCD icon?).
-- EC25 faults P02 and P08 not reproduced yet.
 
 ## Background
 
