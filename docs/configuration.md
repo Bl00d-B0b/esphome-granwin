@@ -26,8 +26,8 @@ reported:
 [C][granwin:218]: Granwin:
 [C][granwin:220]:   Product id: 0x0810
 [C][granwin:228]:   MCU watchdog: reboot after 300 s without a frame
-[C][granwin:241]:   Datapoint 1: type 0x01, value 1
-[C][granwin:241]:   Datapoint 4: type 0x12, value 8
+[C][granwin:241]:   Datapoint 1: bool, size 1 (0x01), value 1
+[C][granwin:241]:   Datapoint 4: int, size 2 (0x12), value 8
 ```
 
 ## Hub
