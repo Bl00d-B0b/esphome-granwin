@@ -59,7 +59,8 @@ probably work with their own set of datapoints. Got one running? Open an issue o
 - BLE remote pairing (`0x21`, `0x23`).
 - MCU firmware update (`0xE0`). The stock firmware only announces an update; no transfer is implemented there
   either.
-- `mcu_watchdog: action: reset` on `main`: needs UART TX break support from ESPHome dev.
+- `mcu_watchdog: action: reset` on stock ESPHome 2026.11: needs a `uart` with TX break support, see
+  [Configuration](docs/configuration.md).
 
 ### Left out on purpose
 

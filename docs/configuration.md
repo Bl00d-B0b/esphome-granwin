@@ -39,8 +39,16 @@ reported:
 - **mcu_watchdog** (*Optional*): act when the MCU sends no frame for `timeout`. An idle MCU reports about once a
   minute; halfway to the timeout the hub queries the datapoints once.
   - **action** (*Optional*): `reboot` (default) restarts the module, `warn` only logs.
-    `reset` holds TX low for `reset_time` and reboots after three resets in a row without an answer; it needs UART
-    TX break support, which is not in ESPHome 2026.11 (use the `dev` branch).
+    `reset` holds TX low for `reset_time` and reboots after three resets in a row without an answer. It needs
+    UART TX break support, which ESPHome 2026.11 does not have; take `uart` from a branch that has it:
+
+    ```yaml
+    external_components:
+      - source: github://Bl00d-B0b/esphome@tuya-mcu-recovery-2026.11.2
+        components: [uart]
+      - source: github://Bl00d-B0b/esphome-granwin@main
+        components: [granwin]
+    ```
   - **timeout** (*Optional*, time): at least `3min`, default `5min`.
   - **reset_time** (*Optional*, time, `reset` only): 50 ms to 5 s, default `500ms`.
 - **on_datapoint_update** (*Optional*, automation): runs on every report of `sensor_datapoint`. `x` is a
