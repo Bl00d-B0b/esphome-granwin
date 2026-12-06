@@ -11,8 +11,6 @@ Full configuration: [examples/aqua-excel-ec25.yaml](../../examples/aqua-excel-ec
 - MCU link: UART1, module TX GPIO4 (pin 3), RX GPIO5 (pin 4), 9600 8N1.
 - The controller is the Aqua Excel DC pump controller, also used for the brand's DC return pumps.
 
-![Controller](../images/controller.jpg)
-
 What the module drives on the controller:
 
 ![Controller wiring](../images/controller.svg)
