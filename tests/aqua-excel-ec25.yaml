@@ -1,0 +1,95 @@
+# Compile test for the Aqua Excel EC25 (ESP32-C3): every platform and datapoint type, the hub options
+esphome:
+  name: granwin-aqua-excel-ec25
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+uart:
+  tx_pin: GPIO4
+  rx_pin: GPIO5
+  baud_rate: 9600
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [granwin]
+
+logger:
+  baud_rate: 0
+
+wifi:
+  ssid: ci
+  password: ci-password
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+granwin:
+  id: granwin_hub
+  time_id: sntp_time
+  mcu_watchdog:
+    action: reboot
+    timeout: 10min
+
+binary_sensor:
+  - platform: granwin
+    name: Problem
+    sensor_datapoint: 6
+  - platform: granwin
+    name: No Water
+    sensor_datapoint: 6
+    bitmask: 0x01
+
+number:
+  - platform: granwin
+    name: Speed
+    number_datapoint: 4
+    min_value: 1
+    max_value: 16
+    step: 1
+  - platform: granwin
+    name: Offset
+    number_datapoint: 10
+    min_value: -10
+    max_value: 10
+    step: 1
+    signed: true
+
+select:
+  - platform: granwin
+    name: Mode
+    enum_datapoint: 5
+    options:
+      0: Circulation
+      1: Feeding
+
+sensor:
+  - platform: granwin
+    name: Power
+    sensor_datapoint: 2
+  - platform: granwin
+    name: Temperature
+    sensor_datapoint: 11
+    signed: true
+
+switch:
+  - platform: granwin
+    name: Pump
+    switch_datapoint: 1
+
+text_sensor:
+  - platform: granwin
+    name: Error Message
+    sensor_datapoint: 7
+  - platform: template
+    name: MCU Product ID
+    lambda: |-
+      uint16_t pid = id(granwin_hub).get_product_id();
+      if (pid == 0)
+        return {};
+      return str_sprintf("0x%04X", pid);

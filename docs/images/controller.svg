@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <title>Aqua Excel DC pump controller: keys and LEDs wired to the Wi-Fi module</title>
+  <rect width="760" height="380" fill="#ffffff"/>
+  <!-- housing -->
+  <path d="M70,95 Q70,50 115,50 L400,50 Q430,50 450,70 L500,120 Q515,135 515,160 L515,250 Q515,300 465,300 L115,300 Q70,300 70,255 Z" fill="#26292e" stroke="#111" stroke-width="2"/>
+  <!-- key pad: SET in the middle, Up / Down / Feed / F/L around it -->
+  <circle cx="165" cy="155" r="72" fill="#2f6fd6" stroke="#1d4f9e" stroke-width="2"/>
+  <circle cx="165" cy="155" r="30" fill="#1d4f9e"/>
+  <text x="165" y="162" text-anchor="middle" font-size="20" font-weight="bold" fill="#fff">SET</text>
+  <polygon points="165,92 154,108 176,108" fill="#fff" stroke="#facc15" stroke-width="3"/>
+  <polygon points="165,218 154,202 176,202" fill="#fff"/>
+  <text x="114" y="160" text-anchor="middle" font-size="12" fill="#fff">Feed</text>
+  <text x="216" y="160" text-anchor="middle" font-size="12" fill="#fff">F/L</text>
+  <!-- display panel -->
+  <path d="M265,70 L410,70 Q440,70 455,95 L465,115 L465,230 Q430,250 400,260 L265,260 Q255,260 255,250 L255,80 Q255,70 265,70 Z" fill="#2563c9"/>
+  <rect x="295" y="135" width="95" height="40" rx="3" fill="#0d1a12" stroke="#555"/>
+  <text x="342" y="165" text-anchor="middle" font-family="Courier New, monospace" font-size="28" fill="#f87171">888</text>
+  <!-- LEDs, on a slant right of the display -->
+  <circle cx="420" cy="95" r="6" fill="#e5e7eb"/>
+  <circle cx="430" cy="125" r="6" fill="#e5e7eb"/>
+  <circle cx="440" cy="155" r="6" fill="#e5e7eb"/>
+  <!-- power key -->
+  <path d="M440,245 L500,195 Q510,190 510,205 L510,255 Q510,290 475,290 L420,290 Q410,290 418,280 Z" fill="#2f6fd6"/>
+  <circle cx="470" cy="250" r="14" fill="none" stroke="#fff" stroke-width="3"/>
+  <line x1="470" y1="232" x2="470" y2="248" stroke="#fff" stroke-width="3"/>
+  <text x="470" y="320" text-anchor="middle" font-size="12" fill="#333">Power</text>
+  <!-- callouts -->
+  <g stroke="#333" stroke-width="1.5" fill="none">
+    <line x1="427" y1="95" x2="560" y2="75"/>
+    <line x1="437" y1="125" x2="560" y2="125"/>
+    <line x1="447" y1="155" x2="560" y2="175"/>
+    <polyline points="165,90 165,30 560,30 560,228"/>
+  </g>
+  <g fill="#111">
+    <text x="568" y="72" font-weight="bold">LED A, GPIO6</text>
+    <text x="568" y="89" font-size="12">Wi-Fi / Home Assistant</text>
+    <text x="568" y="122" font-weight="bold">LED B, GPIO7</text>
+    <text x="568" y="139" font-size="12">fault (stock: provisioning)</text>
+    <text x="568" y="172" font-weight="bold">LED C, GPIO10</text>
+    <text x="568" y="189" font-size="12">status_led (stock: factory test)</text>
+    <text x="568" y="245" font-weight="bold">Up key, GPIO3</text>
+    <text x="568" y="262" font-size="12">active high, also read by the MCU</text>
+  </g>
+  <text x="70" y="350" font-size="12" fill="#555">Schematic drawing, not to scale. The other keys and the display go to the MCU only.</text>
+  <text x="70" y="366" font-size="12" fill="#555">LEDs on = GPIO high. Up key outlined in yellow.</text>
+</svg>

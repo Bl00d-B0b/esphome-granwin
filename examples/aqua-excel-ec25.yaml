@@ -1,0 +1,192 @@
+# Aqua Excel EC25 Wi-Fi protein skimmer, ESP32-C3-WROOM-02 (4 MB), MCU product id 0x0810.
+# The ESP32 is only a Wi-Fi bridge; a separate MCU drives the pump, faults and the LCD.
+# Controller LEDs on the module: GPIO6 = top, GPIO7 = middle, GPIO10 = bottom, on = high;
+# GPIO3 = Up key (also read by the MCU).
+
+esphome:
+  name: aqua-skimmer
+  friendly_name: Aquarium Skimmer
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://Bl00d-B0b/esphome-granwin@main
+    components: [granwin]
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+uart:
+  tx_pin: GPIO4
+  rx_pin: GPIO5
+  baud_rate: 9600
+
+# Top LED as in the stock firmware: on = Home Assistant connected, 1 s on / 2 s off = Wi-Fi only,
+# off = no Wi-Fi. Middle LED blinks while Error Code is not 0. Bottom LED = ESPHome status LED.
+status_led:
+  pin: GPIO10
+
+output:
+  - platform: gpio
+    id: led_top
+    pin: GPIO6
+  - platform: gpio
+    id: led_mid
+    pin: GPIO7
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          static bool on = false;
+          float fault = id(error_code).state;
+          on = !on && !std::isnan(fault) && fault != 0;
+          id(led_mid).set_state(on);
+  - interval: 3s
+    then:
+      - if:
+          condition: wifi.connected
+          then:
+            - output.turn_on: led_top
+          else:
+            - output.turn_off: led_top
+      - if:
+          condition:
+            and:
+              - wifi.connected
+              - not: api.connected
+          then:
+            - delay: 1s
+            - output.turn_off: led_top
+
+granwin:
+  time_id: sntp_time
+  # No frame from the MCU for 5 min (an idle one reports about once a minute): reboot the module.
+  mcu_watchdog:
+    action: reboot
+    timeout: 5min
+
+switch:
+  - platform: granwin
+    name: Pump
+    icon: mdi:pump
+    switch_datapoint: 1
+
+number:
+  - platform: granwin
+    name: Speed
+    icon: mdi:speedometer
+    number_datapoint: 4
+    min_value: 1
+    max_value: 16
+    step: 1
+    mode: box
+  - platform: granwin
+    name: Feeding Time
+    icon: mdi:timer-outline
+    number_datapoint: 7
+    entity_category: config
+    unit_of_measurement: min
+    min_value: 5
+    max_value: 50
+    step: 1
+    mode: box
+  - platform: granwin
+    name: Delay Start
+    icon: mdi:timer-sand
+    number_datapoint: 3
+    entity_category: config
+    unit_of_measurement: s
+    min_value: 3
+    max_value: 120
+    step: 1
+    mode: box
+
+select:
+  - platform: granwin
+    name: Mode
+    icon: mdi:fish
+    enum_datapoint: 5
+    options:
+      0: Circulation
+      1: Feeding
+
+sensor:
+  - platform: granwin
+    name: Power
+    sensor_datapoint: 2
+    unit_of_measurement: W
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: granwin
+    name: Pump RPM
+    icon: mdi:rotate-right
+    sensor_datapoint: 8
+    unit_of_measurement: rpm
+    state_class: measurement
+    accuracy_decimals: 0
+  - platform: granwin
+    name: Countdown
+    icon: mdi:timer
+    sensor_datapoint: 9
+    # minutes while feeding, seconds during the delay start
+    state_class: measurement
+    accuracy_decimals: 0
+  # LCD P-code, 0 = no error
+  - platform: granwin
+    id: error_code
+    name: Error Code
+    icon: mdi:alert
+    sensor_datapoint: 6
+    entity_category: diagnostic
+    state_class: measurement
+    accuracy_decimals: 0
+    on_value:
+      - lambda: |-
+          const char *text;
+          switch ((uint32_t) x) {
+            case 0: text = "OK"; break;
+            case 1: text = "No water protection"; break;
+            case 2: text = "Pump stalled"; break;
+            case 4: text = "Motor fault"; break;
+            case 8: text = "Controller fault"; break;
+            case 16: text = "Power supply abnormal"; break;
+            default: text = "Unknown fault"; break;
+          }
+          id(error_message).publish_state(text);
+
+binary_sensor:
+  - platform: gpio
+    name: Up Button
+    pin:
+      number: GPIO3
+      mode:
+        input: true
+        pulldown: true
+    entity_category: diagnostic
+    disabled_by_default: true
+
+text_sensor:
+  - platform: template
+    id: error_message
+    name: Error Message
+    icon: mdi:alert-circle
+    entity_category: diagnostic
